@@ -2,7 +2,28 @@
   "name": "marketplace-order-split",
   "version": "0.1.0",
   "description": "Zero-dependency library to split multi-seller marketplace orders, commissions, shipping, discounts, and refunds using exact integer paise math.",
+  "author": "Prince (https://github.com/Prince3636)",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Prince3636/marketplace-order-split.git"
+  },
+  "homepage": "https://github.com/Prince3636/marketplace-order-split#readme",
+  "bugs": {
+    "url": "https://github.com/Prince3636/marketplace-order-split/issues"
+  },
+  "keywords": [
+    "marketplace",
+    "order-split",
+    "payout",
+    "commission",
+    "refund",
+    "paise",
+    "inr",
+    "largest-remainder",
+    "fintech",
+    "typescript"
+  ],
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",

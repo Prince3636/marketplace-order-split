@@ -70,3 +70,49 @@ export interface OrderSplitResult {
   items: ItemSplit[];
   totals: OrderTotals;
 }
+
+export interface SellerRefundRequest {
+  sellerId: string;
+  /** Gross item amount (pre-discount) to refund for this seller in paise, >= 0. */
+  grossItemAmount: Paise;
+  /** Shipping amount to refund for this seller in paise, >= 0 (defaults to 0). */
+  shippingAmount?: Paise;
+}
+
+export interface RefundSellerDelta {
+  sellerId: string;
+  grossItemRefunded: Paise;
+  discountReversed: Paise;
+  netItemRefunded: Paise;
+  shippingRefunded: Paise;
+  commissionReversed: Paise;
+  payoutReversed: Paise;
+  customerRefunded: Paise;
+}
+
+export interface RefundTotals {
+  grossItemRefunded: Paise;
+  discountReversed: Paise;
+  netItemRefunded: Paise;
+  shippingRefunded: Paise;
+  platformCommissionReversed: Paise;
+  sellerPayoutsReversed: Paise;
+  customerRefunded: Paise;
+}
+
+export interface CalculateRefundInput {
+  originalSplit: OrderSplitResult;
+  /** Prior refund deltas already processed for this order (defaults to []). */
+  previousRefunds?: RefundSellerDelta[][];
+  /** Requested refund amounts per seller for this refund event. */
+  refunds: SellerRefundRequest[];
+}
+
+export interface RefundResult {
+  /** Exact reversals for THIS refund event (sorted deterministically by sellerId ascending). */
+  delta: RefundSellerDelta[];
+  deltaTotals: RefundTotals;
+  /** Remaining balances per seller after this refund (all 0 when 100% refunded). */
+  remaining: SellerSplit[];
+  remainingTotals: OrderTotals;
+}

@@ -14,6 +14,14 @@ export function compareIds(a: string, b: string): number {
 }
 
 /**
+ * Computes exact half-up integer division for non-negative BigInt values
+ * (works accurately for both even and odd positive denominators).
+ */
+export function roundHalfUpDiv(numerator: bigint, denominator: bigint): bigint {
+  return (numerator * 2n + denominator) / (denominator * 2n);
+}
+
+/**
  * Computes half-up commission in paise using pure BigInt integer arithmetic.
  * Never uses floating-point division.
  */
