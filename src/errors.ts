@@ -7,7 +7,9 @@ export type OrderSplitErrorCode =
   | 'DISCOUNT_EXCEEDS_ITEMS'
   | 'UNKNOWN_SELLER'
   | 'REFUND_EXCEEDS_REMAINING'
-  | 'INVALID_REFUND_HISTORY';
+  | 'INVALID_REFUND_HISTORY'
+  | 'INVALID_REFUND_ID'
+  | 'DUPLICATE_REFUND_ID';
 
 export class OrderSplitError extends Error {
   readonly code: OrderSplitErrorCode;

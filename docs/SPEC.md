@@ -198,15 +198,26 @@ export interface RefundTotals {
   customerRefunded: Paise;
 }
 
+export interface RefundEvent {
+  /** Unique caller-supplied idempotency identifier for this refund event. */
+  refundId: string;
+  /** Per-seller reversal deltas produced by calculateRefund. */
+  delta: RefundSellerDelta[];
+}
+
 export interface CalculateRefundInput {
+  /** Unique identifier for this refund event. Must not match any previous refundId. */
+  refundId: string;
   originalSplit: OrderSplitResult;
-  /** Prior refund deltas already processed for this order (defaults to []). */
-  previousRefunds?: RefundSellerDelta[][];
+  /** Prior refund events already processed for this order (defaults to []). */
+  previousRefunds?: RefundEvent[];
   /** Requested refund amounts per seller for this refund event. */
   refunds: SellerRefundRequest[];
 }
 
 export interface RefundResult {
+  /** Echoed unique identifier for this refund event (pass back inside previousRefunds). */
+  refundId: string;
   /** Exact reversals for THIS refund event. */
   delta: RefundSellerDelta[];
   deltaTotals: RefundTotals;
@@ -303,31 +314,37 @@ const originalSplit = splitOrder(orderInput);
 
 // Refund 1 (no prior refunds)
 const r1 = calculateRefund({
+  refundId: 'ref-1',
   originalSplit,
   previousRefunds: [],
   refunds: [{ sellerId: 'sA', grossItemAmount: 333 }],
 });
 
-// Refund 2 (caller passes r1.delta)
+// Refund 2 (caller passes r1 — or { refundId: r1.refundId, delta: r1.delta })
 const r2 = calculateRefund({
+  refundId: 'ref-2',
   originalSplit,
-  previousRefunds: [r1.delta],
+  previousRefunds: [r1],
   refunds: [{ sellerId: 'sA', grossItemAmount: 333 }],
 });
 
-// Refund 3 (caller passes [r1.delta, r2.delta])
+// Refund 3 (caller passes [r1, r2])
 const r3 = calculateRefund({
+  refundId: 'ref-3',
   originalSplit,
-  previousRefunds: [r1.delta, r2.delta],
+  previousRefunds: [r1, r2],
   refunds: [{ sellerId: 'sA', grossItemAmount: 334 }],
 });
 // r3.remainingTotals -> all 0
 ```
 
-Each entry in `previousRefunds` is simply the `delta: RefundSellerDelta[]` returned by a prior `calculateRefund` call. Internally, the library sums `previousRefunds` per seller to reconstruct `prevGross`, `prevDiscount`, `prevComm`, and `prevShipping` cleanly and deterministically.
+Each entry in `previousRefunds` is a `RefundEvent` (`{ refundId, delta }`). Since `RefundResult` satisfies `RefundEvent`, callers can pass prior results directly. Internally, the library checks `refundId` uniqueness across `previousRefunds` and the new `input.refundId`, and sums `delta` entries per seller to reconstruct `prevGross`, `prevDiscount`, `prevComm`, and `prevShipping`.
 
+- If `refundId` is empty or whitespace, throw `OrderSplitError('INVALID_REFUND_ID')`.
+- If `previousRefunds` contains a duplicate `refundId`, or the new call reuses an existing `refundId`, throw `OrderSplitError('DUPLICATE_REFUND_ID')`.
 - If total refunded items (`prevGross + requestedGross`) exceed `origGross`, throw `OrderSplitError('REFUND_EXCEEDS_REMAINING')`.
 - If total refunded shipping (`prevShipping + requestedShipping`) exceeds `origShipping`, throw `OrderSplitError('REFUND_EXCEEDS_REMAINING')`.
+- **Important Limitation:** `DUPLICATE_REFUND_ID` only catches duplicates present in the `previousRefunds` array passed to a single call. Callers MUST still persist refund history safely in a database transaction and enforce unique `refundId` / concurrency locking outside this library. Passing identical monetary deltas under two *different* `refundId`s is still allowed as long as totals stay within `originalSplit`.
 
 ---
 
@@ -449,7 +466,10 @@ export type OrderSplitErrorCode =
   | 'DUPLICATE_ITEM_ID'
   | 'DISCOUNT_EXCEEDS_ITEMS'
   | 'UNKNOWN_SELLER'
-  | 'REFUND_EXCEEDS_REMAINING';
+  | 'REFUND_EXCEEDS_REMAINING'
+  | 'INVALID_REFUND_HISTORY'
+  | 'INVALID_REFUND_ID'
+  | 'DUPLICATE_REFUND_ID';
 
 export class OrderSplitError extends Error {
   readonly code: OrderSplitErrorCode;
@@ -473,7 +493,7 @@ All v1 decisions were confirmed before Phase 1:
 3. **Discount > total item value:** Throw `OrderSplitError('DISCOUNT_EXCEEDS_ITEMS')`.
 4. **Shipping on refund:** Caller passes `shippingAmount` explicitly per seller in `calculateRefund`. Throw `OrderSplitError('REFUND_EXCEEDS_REMAINING')` if total refunded shipping exceeds the original shipping.
 5. **Refund granularity:** Per-seller `grossItemAmount`. Throw `OrderSplitError('REFUND_EXCEEDS_REMAINING')` if total refunded item gross exceeds the original gross.
-6. **Stateless previous refunds:** Caller passes `previousRefunds: RefundSellerDelta[][]` (the `delta` arrays from earlier `calculateRefund` calls), so cumulative zero-drift rounding works without any database or internal state.
+6. **Stateless previous refunds with `refundId`:** Caller passes `previousRefunds: RefundEvent[]` (`{ refundId, delta }`) and a unique `refundId` on each `calculateRefund` call. Duplicate or reused `refundId`s throw `OrderSplitError('DUPLICATE_REFUND_ID')`, keeping cumulative zero-drift rounding pure without any database or internal state.
 
 ---
 

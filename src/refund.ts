@@ -33,18 +33,31 @@ function clamp(value: number, min: number, max: number): number {
   return value;
 }
 
+function assertValidRefundId(refundId: string, label: string): void {
+  if (typeof refundId !== 'string' || refundId.trim().length === 0) {
+    throw new OrderSplitError(
+      'INVALID_REFUND_ID',
+      `${label} must be a non-empty string.`,
+    );
+  }
+}
+
 /**
  * Calculates a stateless partial or full refund strictly from the original
- * order split and any prior refund deltas.
+ * order split and any prior refund events.
  *
  * Uses cumulative half-up rounding against the original order totals with
  * monotonicity/balance bounds, guaranteeing:
+ * - Duplicate refundId values (in previousRefunds or reused by this call)
+ *   throw DUPLICATE_REFUND_ID.
  * - No delta or remaining balance is ever negative.
  * - customerRefunded === payoutReversed + commissionReversed on every step.
  * - Refunding 100% of every seller's items and shipping brings every balance
  *   to exactly 0.
  */
 export function calculateRefund(input: CalculateRefundInput): RefundResult {
+  assertValidRefundId(input.refundId, 'Refund refundId');
+
   const originalBySeller = new Map<string, SellerSplit>();
   const prevBySeller = new Map<string, AccumulatedRefund>();
 
@@ -60,9 +73,19 @@ export function calculateRefund(input: CalculateRefundInput): RefundResult {
     });
   }
 
-  // Validate and accumulate previousRefunds against originalSplit
+  // Validate refundId uniqueness and accumulate previousRefunds against originalSplit
+  const seenRefundIds = new Set<string>();
   for (const refundEvent of input.previousRefunds ?? []) {
-    for (const entry of refundEvent) {
+    assertValidRefundId(refundEvent.refundId, 'previousRefunds refundId');
+    if (seenRefundIds.has(refundEvent.refundId)) {
+      throw new OrderSplitError(
+        'DUPLICATE_REFUND_ID',
+        `Duplicate refundId in previousRefunds: ${refundEvent.refundId}`,
+      );
+    }
+    seenRefundIds.add(refundEvent.refundId);
+
+    for (const entry of refundEvent.delta) {
       const orig = originalBySeller.get(entry.sellerId);
       if (!orig) {
         throw new OrderSplitError(
@@ -124,6 +147,14 @@ export function calculateRefund(input: CalculateRefundInput): RefundResult {
         );
       }
     }
+  }
+
+  // Reject a new refund that reuses any previous refundId
+  if (seenRefundIds.has(input.refundId)) {
+    throw new OrderSplitError(
+      'DUPLICATE_REFUND_ID',
+      `Refund refundId has already been used: ${input.refundId}`,
+    );
   }
 
   // Validate and aggregate current refund requests per seller
@@ -294,6 +325,7 @@ export function calculateRefund(input: CalculateRefundInput): RefundResult {
   }
 
   return {
+    refundId: input.refundId,
     delta,
     deltaTotals,
     remaining,

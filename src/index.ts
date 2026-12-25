@@ -11,6 +11,7 @@ export type {
   OrderSplitResult,
   OrderTotals,
   Paise,
+  RefundEvent,
   RefundResult,
   RefundSellerDelta,
   RefundTotals,

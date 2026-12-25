@@ -100,15 +100,26 @@ export interface RefundTotals {
   customerRefunded: Paise;
 }
 
+export interface RefundEvent {
+  /** Unique caller-supplied idempotency identifier for this refund event. */
+  refundId: string;
+  /** Per-seller reversal deltas produced by calculateRefund. */
+  delta: RefundSellerDelta[];
+}
+
 export interface CalculateRefundInput {
+  /** Unique identifier for this refund event. Must not match any previous refundId. */
+  refundId: string;
   originalSplit: OrderSplitResult;
-  /** Prior refund deltas already processed for this order (defaults to []). */
-  previousRefunds?: RefundSellerDelta[][];
+  /** Prior refund events already processed for this order (defaults to []). */
+  previousRefunds?: RefundEvent[];
   /** Requested refund amounts per seller for this refund event. */
   refunds: SellerRefundRequest[];
 }
 
 export interface RefundResult {
+  /** Echoed unique identifier for this refund event (pass back inside previousRefunds). */
+  refundId: string;
   /** Exact reversals for THIS refund event (sorted deterministically by sellerId ascending). */
   delta: RefundSellerDelta[];
   deltaTotals: RefundTotals;
