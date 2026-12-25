@@ -1,5 +1,10 @@
 # marketplace-order-split
 
+[![npm version](https://img.shields.io/npm/v/marketplace-order-split.svg)](https://www.npmjs.com/package/marketplace-order-split)
+[![CI](https://github.com/Prince3636/marketplace-order-split/actions/workflows/ci.yml/badge.svg)](https://github.com/Prince3636/marketplace-order-split/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![zero runtime dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
+
 A small, zero-runtime-dependency TypeScript library that splits a multi-seller marketplace order into per-seller payouts, platform commission, shipping pass-through, proportional order-level discounts, and stateless partial/full refunds — using exact integer **paise** arithmetic (never floats).
 
 ## The Problem It Solves
