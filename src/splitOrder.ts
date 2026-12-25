@@ -1,27 +1,47 @@
 import { OrderSplitError } from './errors.js';
+import { allocateLargestRemainder } from './lrm.js';
 import { calculateCommission, compareIds } from './math.js';
 import type {
   ItemSplit,
+  OrderItem,
   OrderSplitResult,
   SellerSplit,
   SplitOrderInput,
 } from './types.js';
 
 /**
- * Splits a multi-seller marketplace order (Phase 1: items + per-seller commission).
+ * Splits a multi-seller marketplace order (items, order-level discount,
+ * per-seller shipping, and per-seller commission).
  *
- * Commission is calculated once per seller on the seller's net item total using
- * half-up integer rounding in basis points (1000 = 10%).
+ * Rules:
+ * - Order-level discount is split across sellers proportionally to gross item
+ *   value using the Largest Remainder Method (tie-break: sellerId ascending).
+ * - Each seller's discount is also split across that seller's items using LRM
+ *   (tie-break: itemId ascending).
+ * - Commission is calculated ONCE per seller on net item value (after discount),
+ *   never on shipping, using half-up integer rounding in basis points.
+ * - Shipping is passed through 100% to the seller.
+ * - Invariant: customerPaid === sellerPayouts + platformCommission.
  */
 export function splitOrder(input: SplitOrderInput): OrderSplitResult {
   if (input.items.length === 0) {
     throw new OrderSplitError('EMPTY_ITEMS', 'Order must contain at least one item.');
   }
 
+  const orderDiscount = input.discount ?? 0;
+  if (!Number.isSafeInteger(orderDiscount) || orderDiscount < 0) {
+    throw new OrderSplitError(
+      'INVALID_AMOUNT',
+      'Order discount must be a non-negative safe integer in paise.',
+    );
+  }
+
   const seenItemIds = new Set<string>();
+  const itemsBySeller = new Map<string, OrderItem[]>();
   const grossBySeller = new Map<string, number>();
 
-  const itemSplits: ItemSplit[] = [];
+  let totalGross = 0;
+
   for (const item of input.items) {
     if (seenItemIds.has(item.itemId)) {
       throw new OrderSplitError('DUPLICATE_ITEM_ID', `Duplicate itemId: ${item.itemId}`);
@@ -54,62 +74,105 @@ export function splitOrder(input: SplitOrderInput): OrderSplitResult {
       );
     }
 
+    const shipping = sellerConfig.shipping ?? 0;
+    if (!Number.isSafeInteger(shipping) || shipping < 0) {
+      throw new OrderSplitError(
+        'INVALID_AMOUNT',
+        `Seller "${item.sellerId}" shipping must be a non-negative safe integer in paise.`,
+      );
+    }
+
+    totalGross += item.amount;
     grossBySeller.set(item.sellerId, (grossBySeller.get(item.sellerId) ?? 0) + item.amount);
 
-    itemSplits.push({
-      itemId: item.itemId,
-      sellerId: item.sellerId,
-      grossAmount: item.amount,
-      discountAllocated: 0,
-      netAmount: item.amount,
-    });
+    const list = itemsBySeller.get(item.sellerId);
+    if (list) {
+      list.push(item);
+    } else {
+      itemsBySeller.set(item.sellerId, [item]);
+    }
+  }
+
+  if (orderDiscount > totalGross) {
+    throw new OrderSplitError(
+      'DISCOUNT_EXCEEDS_ITEMS',
+      `Order discount (${orderDiscount}) cannot exceed total item value (${totalGross}).`,
+    );
   }
 
   const sellerIds = Array.from(grossBySeller.keys()).sort(compareIds);
+  const sellerWeights = sellerIds.map((id) => grossBySeller.get(id) ?? 0);
+  const sellerDiscounts = allocateLargestRemainder(orderDiscount, sellerWeights, sellerIds);
 
-  let totalGross = 0;
+  const itemDiscountById = new Map<string, number>();
+
+  let totalShipping = 0;
   let totalCommission = 0;
   let totalPayouts = 0;
+  let totalNetItems = 0;
 
-  const sellerSplits: SellerSplit[] = sellerIds.map((sellerId) => {
-    const grossItemTotal = grossBySeller.get(sellerId) ?? 0;
-    const commissionBps = input.sellers[sellerId]!.commissionBps;
-    const netItemTotal = grossItemTotal;
-    const commission = calculateCommission(netItemTotal, commissionBps);
-    const payout = netItemTotal - commission;
-    const customerPaid = netItemTotal;
+  const sellerSplits: SellerSplit[] = sellerIds.map((sellerId, idx) => {
+    const sellerConfig = input.sellers[sellerId]!;
+    const grossItemTotal = sellerWeights[idx]!;
+    const discountAllocated = sellerDiscounts[idx]!;
+    const netItemTotal = grossItemTotal - discountAllocated;
+    const shipping = sellerConfig.shipping ?? 0;
+    const commission = calculateCommission(netItemTotal, sellerConfig.commissionBps);
+    const payout = netItemTotal - commission + shipping;
+    const customerPaid = netItemTotal + shipping;
 
-    totalGross += grossItemTotal;
+    // Allocate this seller's discount across their line items via LRM (tie-break: itemId asc)
+    const sellerItems = itemsBySeller.get(sellerId) ?? [];
+    const sortedSellerItems = [...sellerItems].sort((a, b) => compareIds(a.itemId, b.itemId));
+    const itemWeights = sortedSellerItems.map((it) => it.amount);
+    const itemIds = sortedSellerItems.map((it) => it.itemId);
+    const perItemDiscounts = allocateLargestRemainder(discountAllocated, itemWeights, itemIds);
+    for (let i = 0; i < sortedSellerItems.length; i++) {
+      itemDiscountById.set(sortedSellerItems[i]!.itemId, perItemDiscounts[i]!);
+    }
+
+    totalNetItems += netItemTotal;
+    totalShipping += shipping;
     totalCommission += commission;
     totalPayouts += payout;
 
     return {
       sellerId,
-      commissionBps,
+      commissionBps: sellerConfig.commissionBps,
       grossItemTotal,
-      discountAllocated: 0,
+      discountAllocated,
       netItemTotal,
-      shipping: 0,
+      shipping,
       commission,
       payout,
       customerPaid,
     };
   });
 
-  const result: OrderSplitResult = {
+  // Preserve caller's original item order in items[]
+  const itemSplits: ItemSplit[] = input.items.map((item) => {
+    const discountAllocated = itemDiscountById.get(item.itemId) ?? 0;
+    return {
+      itemId: item.itemId,
+      sellerId: item.sellerId,
+      grossAmount: item.amount,
+      discountAllocated,
+      netAmount: item.amount - discountAllocated,
+    };
+  });
+
+  return {
     ...(input.orderId !== undefined ? { orderId: input.orderId } : {}),
     sellers: sellerSplits,
     items: itemSplits,
     totals: {
       grossItemTotal: totalGross,
-      discount: 0,
-      netItemTotal: totalGross,
-      shipping: 0,
+      discount: orderDiscount,
+      netItemTotal: totalNetItems,
+      shipping: totalShipping,
       platformCommission: totalCommission,
       sellerPayouts: totalPayouts,
-      customerPaid: totalGross,
+      customerPaid: totalNetItems + totalShipping,
     },
   };
-
-  return result;
 }

@@ -14,6 +14,8 @@ export interface OrderItem {
 }
 
 export interface SellerConfig {
+  /** Per-seller shipping fee in paise, >= 0 (defaults to 0). Goes 100% to the seller. */
+  shipping?: Paise;
   /** Per-seller commission rate in basis points (0..10000). */
   commissionBps: BasisPoints;
 }
@@ -25,6 +27,8 @@ export interface SplitOrderInput {
   items: OrderItem[];
   /** Configuration keyed by sellerId. */
   sellers: Record<string, SellerConfig>;
+  /** Order-level discount in paise, >= 0 (defaults to 0). Borne proportionally by sellers. */
+  discount?: Paise;
 }
 
 export interface ItemSplit {
